@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import type { Sequence, AlignmentResult, GCContent, PhyloNode } from '../types';
+import type { Sequence, AlignmentResult, GCContent, PhyloNode, HotspotAnalysisResult, HotspotDetectionOptions } from '../types';
 import {
   needlemanWunsch,
   smithWaterman,
   calculateGCContent,
   calculateDistanceMatrix,
   buildNJTree,
-  MOCK_SEQUENCES
+  MOCK_SEQUENCES,
+  detectMutationHotspots
 } from '../utils/alignment';
 
 export const useSequenceStore = defineStore('sequence', () => {
@@ -18,6 +19,15 @@ export const useSequenceStore = defineStore('sequence', () => {
   const phyloTree = ref<PhyloNode | null>(null);
   const selectedSeq1 = ref<string>('');
   const selectedSeq2 = ref<string>('');
+  const hotspotResult = ref<HotspotAnalysisResult | null>(null);
+  const hotspotOptions = ref<HotspotDetectionOptions>({
+    windowSize: 20,
+    stepSize: 5,
+    highThreshold: 0.4,
+    mediumThreshold: 0.25,
+    lowThreshold: 0.15,
+    minMergeDistance: 10
+  });
 
   const alignmentIdentity = computed(() => {
     return alignmentResult.value ? alignmentResult.value.identity : 0;
@@ -53,6 +63,25 @@ export const useSequenceStore = defineStore('sequence', () => {
     } else {
       alignmentResult.value = smithWaterman(s1.data, s2.data);
     }
+
+    runHotspotDetection();
+  }
+
+  function runHotspotDetection() {
+    if (!alignmentResult.value) {
+      hotspotResult.value = null;
+      return;
+    }
+    hotspotResult.value = detectMutationHotspots(
+      alignmentResult.value.aligned1,
+      alignmentResult.value.aligned2,
+      hotspotOptions.value
+    );
+  }
+
+  function setHotspotOptions(options: HotspotDetectionOptions) {
+    hotspotOptions.value = { ...hotspotOptions.value, ...options };
+    runHotspotDetection();
   }
 
   function loadMockSequences() {
@@ -87,11 +116,15 @@ export const useSequenceStore = defineStore('sequence', () => {
     phyloTree,
     selectedSeq1,
     selectedSeq2,
+    hotspotResult,
+    hotspotOptions,
     alignmentIdentity,
     alignmentScore,
     addSequence,
     removeSequence,
     runAlignment,
+    runHotspotDetection,
+    setHotspotOptions,
     loadMockSequences,
     buildTree,
     analyzeGC

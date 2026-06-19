@@ -1,4 +1,4 @@
-import type { AlignmentResult, GCContent, PhyloNode } from '../types';
+import type { AlignmentResult, GCContent, PhyloNode, MutationHotspot, HotspotAnalysisResult, HotspotDetectionOptions } from '../types';
 
 /**
  * Needleman-Wunsch global alignment algorithm
@@ -350,3 +350,165 @@ export const MOCK_SEQUENCES = [
     data: 'ATGATTTCGACTATCTCAACATCTATCTTACTAGTCATCTTAGGAATTTGGGCAATGATCCAAAGATACCTTCAATTCGCCTTCTACTCTGAACATACCATCAATAACTTTCTGATTTCAATTATGCCTTTACCATTGGAAACATTAATCAATCGAAAAATTTTAACTCAATTAAGGTTTTTTCCATCAACAGCAATTTCAATAGTAGATCAACTCATTTTCATCAACAATATCATCAATTTTAGTACAA'
   }
 ];
+
+export function detectMutationHotspots(
+  aligned1: string,
+  aligned2: string,
+  options: HotspotDetectionOptions = {}
+): HotspotAnalysisResult {
+  const {
+    windowSize = 20,
+    stepSize = 5,
+    highThreshold = 0.4,
+    mediumThreshold = 0.25,
+    lowThreshold = 0.15,
+    minMergeDistance = 10
+  } = options;
+
+  const len = Math.min(aligned1.length, aligned2.length);
+  const diffFlags: boolean[] = new Array(len).fill(false);
+  const mismatchFlags: boolean[] = new Array(len).fill(false);
+  const gapFlags: boolean[] = new Array(len).fill(false);
+
+  let totalMismatches = 0;
+  let totalGaps = 0;
+
+  for (let i = 0; i < len; i++) {
+    const c1 = aligned1[i];
+    const c2 = aligned2[i];
+    if (c1 === '-' || c2 === '-') {
+      gapFlags[i] = true;
+      diffFlags[i] = true;
+      totalGaps++;
+    } else if (c1 !== c2) {
+      mismatchFlags[i] = true;
+      diffFlags[i] = true;
+      totalMismatches++;
+    }
+  }
+
+  const totalDiffs = totalMismatches + totalGaps;
+  const overallDiffRate = len > 0 ? totalDiffs / len : 0;
+
+  const rawHotspots: Array<{
+    start: number;
+    end: number;
+    diffs: number;
+    mismatches: number;
+    gaps: number;
+  }> = [];
+
+  for (let start = 0; start + windowSize <= len; start += stepSize) {
+    const end = start + windowSize;
+    let diffs = 0;
+    let mismatches = 0;
+    let gaps = 0;
+
+    for (let i = start; i < end; i++) {
+      if (diffFlags[i]) diffs++;
+      if (mismatchFlags[i]) mismatches++;
+      if (gapFlags[i]) gaps++;
+    }
+
+    const rate = diffs / windowSize;
+    if (rate >= lowThreshold) {
+      rawHotspots.push({ start, end: end - 1, diffs, mismatches, gaps });
+    }
+  }
+
+  if (rawHotspots.length === 0) {
+    return {
+      hotspots: [],
+      totalPositions: len,
+      totalMismatches,
+      totalGaps,
+      overallDiffRate: Math.round(overallDiffRate * 10000) / 100,
+      hotspotCount: 0,
+      highSeverityCount: 0,
+      mediumSeverityCount: 0,
+      lowSeverityCount: 0
+    };
+  }
+
+  rawHotspots.sort((a, b) => a.start - b.start);
+
+  const merged: Array<{
+    start: number;
+    end: number;
+    diffs: number;
+    mismatches: number;
+    gaps: number;
+  }> = [];
+
+  for (const hs of rawHotspots) {
+    if (merged.length === 0) {
+      merged.push({ ...hs });
+    } else {
+      const last = merged[merged.length - 1];
+      if (hs.start - last.end <= minMergeDistance) {
+        const newStart = last.start;
+        const newEnd = Math.max(last.end, hs.end);
+        let mismatches = 0;
+        let gaps = 0;
+        for (let i = newStart; i <= newEnd; i++) {
+          if (mismatchFlags[i]) mismatches++;
+          if (gapFlags[i]) gaps++;
+        }
+        merged[merged.length - 1] = {
+          start: newStart,
+          end: newEnd,
+          diffs: mismatches + gaps,
+          mismatches,
+          gaps
+        };
+      } else {
+        merged.push({ ...hs });
+      }
+    }
+  }
+
+  const hotspots: MutationHotspot[] = merged.map((m, idx) => {
+    const length = m.end - m.start + 1;
+    const diffRate = length > 0 ? m.diffs / length : 0;
+    let severity: 'high' | 'medium' | 'low' = 'low';
+    if (diffRate >= highThreshold) {
+      severity = 'high';
+    } else if (diffRate >= mediumThreshold) {
+      severity = 'medium';
+    }
+    return {
+      id: `hotspot-${idx + 1}`,
+      start: m.start,
+      end: m.end,
+      length,
+      mismatchCount: m.mismatches,
+      gapCount: m.gaps,
+      totalDiffs: m.diffs,
+      diffRate: Math.round(diffRate * 10000) / 100,
+      seq1Fragment: aligned1.substring(m.start, m.end + 1),
+      seq2Fragment: aligned2.substring(m.start, m.end + 1),
+      severity
+    };
+  });
+
+  let highCount = 0;
+  let mediumCount = 0;
+  let lowCount = 0;
+  for (const hs of hotspots) {
+    if (hs.severity === 'high') highCount++;
+    else if (hs.severity === 'medium') mediumCount++;
+    else lowCount++;
+  }
+
+  return {
+    hotspots,
+    totalPositions: len,
+    totalMismatches,
+    totalGaps,
+    overallDiffRate: Math.round(overallDiffRate * 10000) / 100,
+    hotspotCount: hotspots.length,
+    highSeverityCount: highCount,
+    mediumSeverityCount: mediumCount,
+    lowSeverityCount: lowCount
+  };
+}

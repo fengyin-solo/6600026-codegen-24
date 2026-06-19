@@ -29,3 +29,38 @@ export interface GCContent {
   position: number;
   gc: number;
 }
+
+export interface MutationHotspot {
+  id: string;
+  start: number;
+  end: number;
+  length: number;
+  mismatchCount: number;
+  gapCount: number;
+  totalDiffs: number;
+  diffRate: number;
+  seq1Fragment: string;
+  seq2Fragment: string;
+  severity: 'high' | 'medium' | 'low';
+}
+
+export interface HotspotDetectionOptions {
+  windowSize?: number;
+  stepSize?: number;
+  highThreshold?: number;
+  mediumThreshold?: number;
+  lowThreshold?: number;
+  minMergeDistance?: number;
+}
+
+export interface HotspotAnalysisResult {
+  hotspots: MutationHotspot[];
+  totalPositions: number;
+  totalMismatches: number;
+  totalGaps: number;
+  overallDiffRate: number;
+  hotspotCount: number;
+  highSeverityCount: number;
+  mediumSeverityCount: number;
+  lowSeverityCount: number;
+}

@@ -4,6 +4,8 @@ import { useSequenceStore } from './store/sequence';
 import AlignmentView from './components/AlignmentView.vue';
 import PhyloTree from './components/PhyloTree.vue';
 import GCChart from './components/GCChart.vue';
+import MutationHotspotAlert from './components/MutationHotspotAlert.vue';
+import type { MutationHotspot } from './types';
 
 const store = useSequenceStore();
 const gcSeqId = ref('');
@@ -11,6 +13,8 @@ const gcWindowSize = ref(50);
 const newSeqName = ref('');
 const newSeqData = ref('');
 const isBuildingTree = ref(false);
+const alignmentViewRef = ref<InstanceType<typeof AlignmentView> | null>(null);
+const highlightPosition = ref<number | null>(null);
 
 onMounted(() => {
   store.loadMockSequences();
@@ -25,6 +29,7 @@ function handleRunAlignment() {
     alert('请选择两个不同的序列');
     return;
   }
+  highlightPosition.value = null;
   store.runAlignment(store.selectedSeq1, store.selectedSeq2, store.currentAlgorithm);
 }
 
@@ -56,12 +61,26 @@ function handleAddSequence() {
 function handleLoadMock() {
   store.loadMockSequences();
   gcSeqId.value = store.sequences[0]?.id || '';
+  highlightPosition.value = null;
+}
+
+function handleHotspotNavigate(hotspot: MutationHotspot) {
+  const centerPos = Math.floor((hotspot.start + hotspot.end) / 2);
+  highlightPosition.value = centerPos;
+  if (alignmentViewRef.value) {
+    alignmentViewRef.value.scrollToPosition(hotspot.start);
+  }
+  setTimeout(() => {
+    const alignmentSection = document.getElementById('alignment-section');
+    if (alignmentSection) {
+      alignmentSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, 100);
 }
 </script>
 
 <template>
   <div class="min-h-screen bg-gray-900 text-gray-100">
-    <!-- Header -->
     <header class="px-6 py-3 bg-gray-800 border-b border-gray-700 flex items-center justify-between">
       <div class="flex items-center gap-3">
         <div class="w-8 h-8 bg-emerald-600 rounded-lg flex items-center justify-center">
@@ -82,14 +101,12 @@ function handleLoadMock() {
     </header>
 
     <div class="p-4 space-y-4">
-      <!-- Sequence List Panel -->
       <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
         <div class="px-4 py-2 bg-gray-800 border-b border-gray-700 flex items-center justify-between">
           <h2 class="text-sm font-semibold text-gray-300">序列列表</h2>
           <span class="text-xs text-gray-500">{{ store.sequences.length }} 条序列</span>
         </div>
 
-        <!-- Add sequence form -->
         <div class="px-4 py-2 bg-gray-850 border-b border-gray-700 flex items-center gap-2" style="background-color: #1a2234;">
           <input
             v-model="newSeqName"
@@ -111,7 +128,6 @@ function handleLoadMock() {
           </button>
         </div>
 
-        <!-- Sequence table -->
         <div class="max-h-48 overflow-auto">
           <table class="w-full text-sm">
             <thead class="bg-gray-800 sticky top-0">
@@ -146,111 +162,114 @@ function handleLoadMock() {
         </div>
       </section>
 
-      <!-- Middle Row: Alignment + GC Content -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <!-- Alignment Section -->
-        <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
-          <div class="px-4 py-2 bg-gray-800 border-b border-gray-700">
-            <h2 class="text-sm font-semibold text-gray-300">序列比对</h2>
-          </div>
-          <div class="p-4 space-y-3">
-            <!-- Controls -->
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs text-gray-400 mb-1">序列 1</label>
-                <select
-                  v-model="store.selectedSeq1"
-                  class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="" disabled>选择序列</option>
-                  <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
-                    {{ seq.name }}
-                  </option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-xs text-gray-400 mb-1">序列 2</label>
-                <select
-                  v-model="store.selectedSeq2"
-                  class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="" disabled>选择序列</option>
-                  <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
-                    {{ seq.name }}
-                  </option>
-                </select>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-4">
-              <label class="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="radio" v-model="store.currentAlgorithm" value="nw" class="accent-emerald-500" />
-                <span class="text-gray-300">Needleman-Wunsch (全局)</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="radio" v-model="store.currentAlgorithm" value="sw" class="accent-emerald-500" />
-                <span class="text-gray-300">Smith-Waterman (局部)</span>
-              </label>
-              <button
-                @click="handleRunAlignment"
-                class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded transition-colors ml-auto"
+      <section id="alignment-section" class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+        <div class="px-4 py-2 bg-gray-800 border-b border-gray-700">
+          <h2 class="text-sm font-semibold text-gray-300">序列比对</h2>
+        </div>
+        <div class="p-4 space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-gray-400 mb-1">序列 1</label>
+              <select
+                v-model="store.selectedSeq1"
+                class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
               >
-                运行比对
-              </button>
+                <option value="" disabled>选择序列</option>
+                <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
+                  {{ seq.name }}
+                </option>
+              </select>
             </div>
-
-            <!-- Alignment Result -->
-            <AlignmentView :result="store.alignmentResult" />
-          </div>
-        </section>
-
-        <!-- GC Content Section -->
-        <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
-          <div class="px-4 py-2 bg-gray-800 border-b border-gray-700">
-            <h2 class="text-sm font-semibold text-gray-300">GC含量分析</h2>
-          </div>
-          <div class="p-4 space-y-3">
-            <div class="flex items-center gap-3">
-              <div class="flex-1">
-                <label class="block text-xs text-gray-400 mb-1">选择序列</label>
-                <select
-                  v-model="gcSeqId"
-                  class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="" disabled>选择序列</option>
-                  <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
-                    {{ seq.name }}
-                  </option>
-                </select>
-              </div>
-              <div class="flex-1">
-                <label class="block text-xs text-gray-400 mb-1">
-                  窗口大小: <span class="text-cyan-400">{{ gcWindowSize }}</span> bp
-                </label>
-                <input
-                  v-model.number="gcWindowSize"
-                  type="range"
-                  min="10"
-                  max="100"
-                  step="5"
-                  class="w-full accent-emerald-500"
-                />
-              </div>
-              <button
-                @click="handleAnalyzeGC"
-                class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded transition-colors self-end"
+            <div>
+              <label class="block text-xs text-gray-400 mb-1">序列 2</label>
+              <select
+                v-model="store.selectedSeq2"
+                class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
               >
-                分析
-              </button>
+                <option value="" disabled>选择序列</option>
+                <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
+                  {{ seq.name }}
+                </option>
+              </select>
             </div>
-
-            <!-- GC Chart -->
-            <GCChart :data="store.gcData" />
           </div>
-        </section>
-      </div>
 
-      <!-- Phylogenetic Tree Section -->
+          <div class="flex items-center gap-4">
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="radio" v-model="store.currentAlgorithm" value="nw" class="accent-emerald-500" />
+              <span class="text-gray-300">Needleman-Wunsch (全局)</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="radio" v-model="store.currentAlgorithm" value="sw" class="accent-emerald-500" />
+              <span class="text-gray-300">Smith-Waterman (局部)</span>
+            </label>
+            <button
+              @click="handleRunAlignment"
+              class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded transition-colors ml-auto"
+            >
+              运行比对
+            </button>
+          </div>
+
+          <AlignmentView
+            ref="alignmentViewRef"
+            :result="store.alignmentResult"
+            :hotspots="store.hotspotResult?.hotspots"
+            :highlight-position="highlightPosition"
+          />
+        </div>
+      </section>
+
+      <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+        <MutationHotspotAlert
+          :result="store.hotspotResult"
+          @navigate="handleHotspotNavigate"
+        />
+      </section>
+
+      <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+        <div class="px-4 py-2 bg-gray-800 border-b border-gray-700">
+          <h2 class="text-sm font-semibold text-gray-300">GC含量分析</h2>
+        </div>
+        <div class="p-4 space-y-3">
+          <div class="flex items-center gap-3">
+            <div class="flex-1">
+              <label class="block text-xs text-gray-400 mb-1">选择序列</label>
+              <select
+                v-model="gcSeqId"
+                class="w-full px-3 py-1.5 bg-gray-900 border border-gray-600 rounded text-gray-100 text-sm focus:outline-none focus:border-emerald-500"
+              >
+                <option value="" disabled>选择序列</option>
+                <option v-for="seq in store.sequences" :key="seq.id" :value="seq.id">
+                  {{ seq.name }}
+                </option>
+              </select>
+            </div>
+            <div class="flex-1">
+              <label class="block text-xs text-gray-400 mb-1">
+                窗口大小: <span class="text-cyan-400">{{ gcWindowSize }}</span> bp
+              </label>
+              <input
+                v-model.number="gcWindowSize"
+                type="range"
+                min="10"
+                max="100"
+                step="5"
+                class="w-full accent-emerald-500"
+              />
+            </div>
+            <button
+              @click="handleAnalyzeGC"
+              class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm rounded transition-colors self-end"
+            >
+              分析
+            </button>
+          </div>
+
+          <GCChart :data="store.gcData" />
+        </div>
+      </section>
+
       <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
         <div class="px-4 py-2 bg-gray-800 border-b border-gray-700 flex items-center justify-between">
           <h2 class="text-sm font-semibold text-gray-300">系统发育树</h2>
